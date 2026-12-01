@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>annot marks</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='8' fill='%23ff6a3d'/><g transform='translate(8 8) scale(.8) translate(-8 -7.6)'><path d='M8 1.6l4.8 5-2.7 7H5.9l-2.7-7z' fill='%23fff' stroke='%23fff' stroke-linejoin='round'/><path d='M8 2.4V8.6' stroke='%23ff6a3d' stroke-width='1' stroke-linecap='round'/><circle cx='8' cy='8.6' r='1.6' fill='%23ff6a3d'/></g></svg>">
+<style>
+  :root {
+    --brand: #ff6a3d; --page: #f6f6f4; --panel: #fff; --ink: #1d1d1f; --muted: #6e6e73; --faint: #a1a1a6;
+    --line: #e7e7e4; --hover: #f1f1ee; --sel: #fff1ec; --ok: #15803d; --ok-bg: #dcf5e5; --danger: #d92d20;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #16181c; --panel: #1f2227; --ink: #e8e8ea; --muted: #9a9ca3; --faint: #6c6f76;
+      --line: #2e3238; --hover: #262a30; --sel: #3a2620; --ok: #5ad08a; --ok-bg: #1d3527; --danger: #ff6b5e;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  a { color: inherit; }
+
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+  .logo { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; }
+  .logo svg { display: block; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .grow { flex: 1; }
+  .seg { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--hover); }
+  .seg button { border: 0; background: none; padding: 4px 12px; border-radius: 7px; font-size: 13px; color: var(--muted); }
+  .seg button.on { background: var(--panel); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); font-weight: 600; }
+
+  main { display: grid; grid-template-columns: 320px 1fr; min-height: calc(100vh - 57px); }
+  aside { border-right: 1px solid var(--line); padding: 10px; overflow: auto; max-height: calc(100vh - 57px); position: sticky; top: 57px; }
+  .host { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--faint); margin: 14px 10px 6px; }
+  .page-item { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 9px; }
+  .page-item:hover { background: var(--hover); }
+  .page-item.sel { background: var(--sel); }
+  .page-item .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .page-item .p { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .page-item .c { float: right; margin-left: 8px; font-size: 12px; color: var(--muted); }
+  .page-item .c b { color: var(--brand); font-weight: 700; }
+
+  section { padding: 22px 28px 60px; min-width: 0; }
+  .ph { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 18px; }
+  .ph h1 { margin: 0; font-size: 20px; line-height: 1.25; }
+  .ph .u { color: var(--muted); font-size: 13px; word-break: break-all; }
+  .btn { border: 1px solid var(--line); background: var(--panel); padding: 6px 12px; border-radius: 8px; font-size: 13px; white-space: nowrap; }
+  .btn:hover { background: var(--hover); }
+  .btn.danger { color: var(--danger); }
+  .btn.armed { background: var(--danger); border-color: var(--danger); color: #fff; }
+
+  .mark { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+  .mark.resolved { opacity: .78; }
+  .mh { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .num { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; flex: none; }
+  .chip { font-size: 11.5px; padding: 2px 8px; border-radius: 99px; background: var(--hover); color: var(--muted); }
+  .chip.open { background: var(--sel); color: var(--brand); font-weight: 600; }
+  .chip.resolved { background: var(--ok-bg); color: var(--ok); font-weight: 600; }
+  .when { color: var(--faint); font-size: 12px; }
+  .note { font-size: 16px; font-weight: 600; margin: 10px 0 2px; white-space: pre-wrap; }
+  .note.empty { color: var(--faint); font-weight: 400; font-style: italic; }
+  .quote { color: var(--muted); margin: 4px 0 0; }
+  .quote::before { content: "“"; } .quote::after { content: "”"; }
+  .thread { margin: 10px 0 0; padding-left: 12px; border-left: 2px solid var(--line); }
+  .msg { margin: 6px 0; }
+  .who { font-size: 12px; font-weight: 700; } .who.user { color: var(--brand); } .who time { font-weight: 400; color: var(--faint); margin-left: 4px; }
+  .shots { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; margin-top: 14px; align-items: start; }
+  .shots a { display: block; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: var(--hover); position: relative; }
+  .shots img { display: block; width: 100%; height: auto; max-height: 420px; object-fit: contain; }
+  .shots span { position: absolute; left: 8px; top: 8px; font-size: 11px; padding: 1px 7px; border-radius: 99px; background: rgba(0,0,0,.55); color: #fff; }
+  details { margin-top: 12px; }
+  summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12.5px; }
+  th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.sel { font-family: var(--mono); font-size: 12px; word-break: break-all; }
+  td.txt { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .anchor { font-size: 11px; color: var(--brand); font-weight: 600; white-space: nowrap; }
+  .kv { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-top: 8px; word-break: break-all; }
+  .hint { color: var(--muted); font-size: 12.5px; margin-top: 6px; }
+  .empty-state { color: var(--muted); padding: 60px 20px; text-align: center; }
+
+  @media (max-width: 760px) {
+    main { grid-template-columns: 1fr; }
+    aside { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+    section { padding: 16px; }
+    .shots { grid-template-columns: 1fr; }
+    header .sub { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">
+    <svg width="22" height="22" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="#ff6a3d"/><g transform="translate(8 8) scale(.8) translate(-8 -7.6)"><path d="M8 1.6l4.8 5-2.7 7H5.9l-2.7-7z" fill="#fff" stroke="#fff" stroke-linejoin="round"/><path d="M8 2.4V8.6" stroke="#ff6a3d" stroke-width="1" stroke-linecap="round"/><circle cx="8" cy="8.6" r="1.6" fill="#ff6a3d"/></g></svg>
+    annot
+  </div>
+  <span class="sub" id="summary"></span>
+  <span class="grow"></span>
+  <div class="seg" role="group" aria-label="Show">
+    <button data-f="open">Open</button><button data-f="all">All</button>
+  </div>
+</header>
+<main>
+  <aside id="pages"></aside>
+  <section id="detail"></section>
+</main>
+<script>
+  // Everything from marks (notes, titles, page text) goes in as text, never as HTML.
+  const h = (tag, attrs = {}, ...kids) => {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k.startsWith('on')) e[k] = v; else e.setAttribute(k, v);
+    }
+    e.append(...kids.flat().filter((k) => k != null && k !== false));
+    return e;
+  };
+  const ago = (iso) => {
+    const s = (Date.now() - new Date(iso)) / 1000;
+    return s < 60 ? 'now' : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`;
+  };
+  // Marks share a page when host and path match (the store's rule), so #hash routes are one page.
+  const pageKey = (m) => { const u = new URL(m.url); return `${m.host}${u.pathname}`; };
+  const api = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-annot': '1' }, body: JSON.stringify(body) })
+    .then((r) => { if (!r.ok) throw new Error(r.statusText); return r.json(); });
+
+  let data = { marks: [], root: '' };
+  let filter = localStorage.getItem('annot-filter') || 'all';
+  let selected = decodeURIComponent(location.hash.slice(1)) || null;
+
+  // A button that asks once more before doing something that can't be undone from here.
+  const confirmBtn = (label, cls, run) => {
+    const b = h('button', { class: `btn ${cls}` }, label);
+    let timer;
+    b.onclick = async () => {
+      if (!b.classList.contains('armed')) {
+        b.classList.add('armed'); b.textContent = 'Click again to confirm';
+        timer = setTimeout(() => { b.classList.remove('armed'); b.textContent = label; }, 3000);
+        return;
+      }
+      clearTimeout(timer); b.disabled = true;
+      try { await run(); } catch (e) { alert(`annot: ${e.message}`); }
+      load();
+    };
+    return b;
+  };
+
+  function pages() {
+    const by = new Map();
+    for (const m of data.marks) {
+      const k = pageKey(m);
+      if (!by.has(k)) by.set(k, { key: k, host: m.host, url: m.url, title: m.title, marks: [] });
+      const p = by.get(k);
+      p.marks.push(m);
+      if (m.updated > (p.updated || '')) Object.assign(p, { updated: m.updated, title: m.title || p.title });
+    }
+    for (const p of by.values()) {
+      p.open = p.marks.filter((m) => m.status === 'open').length;
+      p.marks.sort((a, b) => a.n - b.n);
+    }
+    return [...by.values()].filter((p) => filter === 'all' || p.open).sort((a, b) => b.updated.localeCompare(a.updated));
+  }
+
+  function render() {
+    for (const b of document.querySelectorAll('.seg button')) b.classList.toggle('on', b.dataset.f === filter);
+    const list = pages();
+    const open = data.marks.filter((m) => m.status === 'open').length;
+    const n = new Set(data.marks.filter((m) => m.status === 'open').map(pageKey)).size;
+    document.getElementById('summary').textContent = `${open} open on ${n} page${n === 1 ? '' : 's'} · ${data.root}`;
+    if (!list.some((p) => p.key === selected)) selected = list[0]?.key || null;
+
+    const aside = document.getElementById('pages');
+    aside.replaceChildren();
+    if (!list.length) aside.append(h('p', { class: 'hint', style: 'padding: 10px' }, filter === 'open' ? 'No open marks.' : 'No marks yet.'));
+    let host = null;
+    for (const p of list) {
+      if (p.host !== host) aside.append(h('div', { class: 'host' }, (host = p.host)));
+      const u = new URL(p.url);
+      aside.append(h('button', { class: `page-item${p.key === selected ? ' sel' : ''}`, onclick: () => { selected = p.key; history.replaceState(null, '', `#${encodeURIComponent(p.key)}`); render(); } },
+        h('span', { class: 'c' }, h('b', {}, String(p.open)), ` / ${p.marks.length}`),
+        h('div', { class: 't' }, p.title || u.pathname),
+        // Local files: the folder and name, which tell plans apart better than the start of the path.
+        h('div', { class: 'p', title: u.pathname }, u.protocol === 'file:' ? `…/${u.pathname.split('/').slice(-2).join('/')}` : `${u.host}${u.pathname}`)));
+    }
+
+    const detail = document.getElementById('detail');
+    detail.replaceChildren();
+    const page = list.find((p) => p.key === selected);
+    if (!page) return detail.append(h('div', { class: 'empty-state' }, 'Press ⌥A on any page to start marking it up.'));
+    const shown = page.marks.filter((m) => filter === 'all' || m.status === 'open');
+    detail.append(h('div', { class: 'ph' },
+      h('div', { class: 'grow' }, h('h1', {}, page.title || 'Untitled page'), h('a', { class: 'u', href: page.url, target: '_blank', rel: 'noopener' }, page.url),
+        h('div', { class: 'hint' }, `${page.open} open, ${page.marks.length - page.open} resolved`)),
+      confirmBtn(`Clear page (${page.marks.length})`, 'danger', () => api('/api/clear', { url: page.url }))));
+    for (const m of shown) detail.append(markCard(m));
+  }
+
+  function markCard(m) {
+    const shot = (file, label) => file && h('a', { href: `/shot/${encodeURIComponent(m.host)}/${file}`, target: '_blank' },
+      h('img', { src: `/shot/${encodeURIComponent(m.host)}/${file}`, alt: `${label} for mark ${m.n}`, loading: 'lazy' }), h('span', {}, label));
+    const els = m.elements || [];
+    return h('article', { class: `mark ${m.status}` },
+      h('div', { class: 'mh' },
+        h('span', { class: 'num', style: `background:${/^#[0-9a-f]{6}$/i.test(m.color) ? m.color : '#ff6a3d'}` }, String(m.n)),
+        h('span', { class: `chip ${m.status}` }, m.status),
+        h('span', { class: 'chip' }, m.kind === 'stroke' ? 'drawing' : 'box'),
+        h('span', { class: 'when', title: m.updated }, `updated ${ago(m.updated)}`),
+        h('span', { class: 'grow' }),
+        confirmBtn('Delete', 'danger', () => api('/api/delete', { url: m.url, id: m.id }))),
+      h('div', { class: `note${m.text ? '' : ' empty'}` }, m.text || 'No note'),
+      m.quote && h('p', { class: 'quote' }, m.quote),
+      m.thread?.length > 0 && h('div', { class: 'thread' }, m.thread.map((t) => h('div', { class: 'msg' },
+        h('div', { class: `who ${t.from}` }, t.from === 'agent' ? 'Agent' : 'You', h('time', { title: t.at }, ago(t.at))),
+        h('div', {}, t.text)))),
+      (m.capture || m.zoom) && h('div', { class: 'shots' }, shot(m.capture, 'Viewport'), shot(m.zoom, 'Close-up')),
+      h('details', {},
+        h('summary', {}, `Elements (${els.length}) and position`),
+        els.length ? h('table', {},
+          h('tr', {}, h('th', {}, ''), h('th', {}, 'Selector'), h('th', {}, 'Tag'), h('th', {}, 'Text'), h('th', {}, 'Rect')),
+          els.map((e, i) => h('tr', {},
+            h('td', {}, i === 0 ? h('span', { class: 'anchor', title: 'The overlay moves the mark with the first element that still matches on the page' }, 'anchor 1st') : String(i + 1)),
+            h('td', { class: 'sel' }, e.selector), h('td', {}, e.tag), h('td', { class: 'txt', title: e.text }, e.text),
+            h('td', { class: 'sel' }, `${e.rect.x},${e.rect.y} ${e.rect.w}×${e.rect.h}`)))) : h('p', { class: 'hint' }, 'No elements; the mark stays where it was drawn.'),
+        h('p', { class: 'hint' }, 'The mark follows the first of these that is still on the page with the same tag and text (an #id or test id is enough on its own).'),
+        h('div', { class: 'kv' }, `box ${m.box.x},${m.box.y} ${m.box.w}×${m.box.h} · viewport ${m.viewport?.w}×${m.viewport?.h} @${m.viewport?.dpr}x, scrolled ${m.viewport?.scrollX},${m.viewport?.scrollY}`),
+        h('div', { class: 'kv' }, `id ${m.id} · created ${new Date(m.created).toLocaleString()}`)));
+  }
+
+  async function load() {
+    try {
+      data = await (await fetch('/api/marks')).json();
+    } catch {
+      return;
+    }
+    render();
+  }
+  for (const b of document.querySelectorAll('.seg button')) b.onclick = () => { filter = b.dataset.f; localStorage.setItem('annot-filter', filter); render(); };
+  // Coming back to the tab picks up new marks and the agent's replies.
+  addEventListener('focus', load);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && load());
+  load();
+</script>
+</body>
+</html>

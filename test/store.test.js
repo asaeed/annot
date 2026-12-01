@@ -21,10 +21,14 @@ test('save numbers marks per page and list filters by path', () => {
   assert.deepEqual(marks.map((m) => [m.n, m.text, m.status]), [[1, 'sortable?', 'open'], [2, 'second', 'open']]);
 });
 
-test('capture is written next to the mark', () => {
-  const m = store.save(mark(), Buffer.from('png').toString('base64'));
-  assert.equal(fs.readFileSync(path.join(process.env.ANNOT_DIR, 'localhost:5173', m.capture), 'utf8'), 'png');
-  assert.ok(path.isAbsolute(store.pull()[0].capture));
+test('capture and close-up are written next to the mark', () => {
+  const m = store.save(mark(), Buffer.from('png').toString('base64'), undefined, Buffer.from('zoom').toString('base64'));
+  const read = (f) => fs.readFileSync(path.join(process.env.ANNOT_DIR, 'localhost:5173', f), 'utf8');
+  assert.equal(read(m.capture), 'png');
+  assert.equal(m.zoom, `${m.id}-zoom.png`);
+  assert.equal(read(m.zoom), 'zoom');
+  const [pulled] = store.pull();
+  assert.ok(path.isAbsolute(pulled.capture) && path.isAbsolute(pulled.zoom));
 });
 
 test('pull flags new marks once and accepts scheme-less prefixes', () => {
@@ -50,6 +54,17 @@ test('resolve adds the reply to the thread; a follow-up adds to it and reopens, 
   assert.deepEqual(followed.thread.map((t) => [t.from, t.text]), [['agent', 'made it sortable'], ['user', 'now sort descending']]);
 });
 
+test("reply leaves the mark open, and the agent's own reply doesn't make it new", () => {
+  const m = store.save(mark());
+  store.reply(m.id, 'Which column?');
+  const [asked] = store.pull();
+  assert.equal(asked.status, 'open');
+  assert.equal(asked.new, false);
+  assert.deepEqual(asked.thread.map((t) => [t.from, t.text]), [['agent', 'Which column?']]);
+  store.save({ ...m, followUp: 'Date' });
+  assert.equal(store.pull()[0].new, true, 'the answer is new');
+});
+
 test('marks saved with a single reply read back as a thread', () => {
   const m = store.save(mark());
   const file = path.join(process.env.ANNOT_DIR, 'localhost:5173', `${m.id}.json`);
@@ -69,11 +84,12 @@ test('clear deletes every mark on one page and nothing else', () => {
   assert.deepEqual(fs.readdirSync(path.join(process.env.ANNOT_DIR, 'localhost:5173')).filter((f) => f.endsWith('.png')), []);
 });
 
-test('remove deletes the mark and trashes its capture; bad ids are rejected', () => {
-  const m = store.save(mark(), 'cG5n');
+test('remove deletes the mark and trashes its images; bad ids are rejected', () => {
+  const m = store.save(mark(), 'cG5n', undefined, 'cG5n');
   store.remove(page, m.id);
   assert.deepEqual(store.list(page).marks, []);
   assert.deepEqual(fs.readdirSync(path.join(process.env.ANNOT_DIR, 'localhost:5173')), ['.trash']);
+  assert.deepEqual(fs.readdirSync(path.join(process.env.ANNOT_DIR, 'localhost:5173', '.trash')).sort(), [`${m.id}-zoom.png`, `${m.id}.png`]);
   assert.throws(() => store.remove(page, '../../etc'), /bad mark id/);
   assert.throws(() => store.resolve('nope'), /no mark/);
 });
@@ -93,12 +109,14 @@ test('pull leaves out raw strokes, points at the full file, and still works read
 test('undo puts marks back with their capture, and refuses once an agent has changed one', () => {
   const dir = path.join(process.env.ANNOT_DIR, 'localhost:5173');
   const png = (m) => fs.readFileSync(path.join(dir, m.capture), 'utf8');
-  const a = store.save(mark(), Buffer.from('shot 1').toString('base64'));
-  // Undo an edit: the old note and the old capture come back.
-  const edited = store.save({ ...a, text: 'changed' }, Buffer.from('shot 2').toString('base64'));
+  const b64 = (s) => Buffer.from(s).toString('base64');
+  const a = store.save(mark(), b64('shot 1'), undefined, b64('zoom 1'));
+  // Undo an edit: the old note and the old images come back.
+  const edited = store.save({ ...a, text: 'changed' }, b64('shot 2'), undefined, b64('zoom 2'));
   store.restore([{ url: page, id: a.id, before: a, after: edited.updated }]);
   assert.equal(store.list(page).marks[0].text, 'sortable?');
   assert.equal(png(store.list(page).marks[0]), 'shot 1');
+  assert.equal(fs.readFileSync(path.join(dir, store.list(page).marks[0].zoom), 'utf8'), 'zoom 1');
   // Undo a Clear: every mark comes back, capture included.
   const b = store.save(mark({ text: 'second' }));
   const before = store.list(page).marks;

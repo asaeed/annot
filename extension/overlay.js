@@ -62,9 +62,10 @@
     .bar button:disabled { opacity: .4; cursor: default; }
     .bar b { margin-left: 3px; font-weight: 800; }
     .bar .logo { position: static; display: block; width: 18px; height: 18px; margin: 0 4px 0 1px; }
+    .home { display: block; border-radius: 50%; }
     .sep { width: 1px; height: 12px; margin: 0 3px; background: #eee; }
     .dot { display: block; width: 11px; height: 11px; border-radius: 50%; background: var(--cur); box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px #ddd; }
-    .bar button:focus-visible, .tools button:focus-visible, .sw:focus-visible { outline: 2px solid var(--cur); outline-offset: 1px; }
+    .bar button:focus-visible, .home:focus-visible, .tools button:focus-visible, .sw:focus-visible { outline: 2px solid var(--cur); outline-offset: 1px; }
     .kbd { padding: 0 6px; color: #a1a1aa; font-size: 10px; }
     .ask { padding: 0 6px; }
     .err { padding: 0 6px; color: #e5484d; }
@@ -83,7 +84,7 @@
 
   let on = false;
   let marks = [];
-  let filter = 'open';
+  let filter = 'all';
   // The mark being drawn, edited or replied to: { kind, box, strokes, color, id?, orig?, reply? }.
   let draft = null;
   let drag = null;
@@ -94,6 +95,8 @@
   let folding = null; // the mark whose thread was just folded or unfolded; the next render animates it
   let draftThread = null; // the thread element of the mark being replied to
   let shifts = new Map(); // mark id -> { dx, dy }: how far its element has moved since it was drawn
+  let moving = null; // { id, dx, dy, note }: a mark dragged by its number (or just its note), and how far so far
+  const NEAR = 64; // how far from its mark a note can be dragged, in px
   let color = DEFAULT_COLOR; // for new marks
   let recent = []; // colors of saved marks, most recent first
   let pickerOpen = false;
@@ -107,6 +110,7 @@
     parent?.append(e);
     return e;
   };
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const place = (e, x, y, w, h) => {
     e.style.left = `${x}px`;
     e.style.top = `${y}px`;
@@ -224,7 +228,6 @@
     .catch(() => {});
   const remember = () => chrome.storage?.local.set({ color, recent }).catch(() => {});
 
-  const openNow = () => marks.filter((m) => m.status === 'open').length;
   const visible = () =>
     marks.filter(
       (m) => m.id !== draft?.id && (filter === 'all' || m.status === 'open'),
@@ -232,6 +235,10 @@
 
   function render() {
     shifts = new Map(marks.map((m) => [m.id, shiftOf(m)])); // before the DOM changes, to avoid a layout per mark
+    if (moving && !moving.note) {
+      const { dx, dy } = shifts.get(moving.id) || NO_SHIFT;
+      shifts.set(moving.id, { dx: dx + moving.dx, dy: dy + moving.dy });
+    }
     layer.replaceChildren();
     layer.classList.toggle('dark', darkPage());
     hits = [];
@@ -286,6 +293,8 @@
       num.style.background = c;
       num.style.color = onColor(c);
       place(num, box.x, box.y);
+      // The number is the handle for dragging the mark somewhere else.
+      if (cls !== 'draft') hits.push({ m, grip: true, x: num.offsetLeft, y: num.offsetTop, w: num.offsetWidth, h: num.offsetHeight });
     }
     const thread = m.thread || [];
     if (cls === 'draft' || !(m.text || thread.length)) return null;
@@ -319,10 +328,17 @@
     }
     if (fold) el('div', 'reply', replies).textContent = 'Reply…';
     if (!thread.length || (shut && !animating)) replies.remove();
-    place(t, box.x, box.y + box.h + 6);
-    hits.push({ m, x: t.offsetLeft, y: t.offsetTop, w: t.offsetWidth, h: t.offsetHeight - (shut && animating ? replies.offsetHeight : 0) });
-    // Clicking the note's line folds or unfolds; clicking a reply or Reply… replies.
-    if (fold) hits.push({ m, fold: true, x: t.offsetLeft + row.offsetLeft, y: t.offsetTop + row.offsetTop, w: row.offsetWidth, h: row.offsetHeight });
+    // Below the mark, or where its note was dragged (noteOffset from there), but never more than NEAR px from the mark.
+    const base = { x: box.x, y: box.y + box.h + 6 };
+    const off = m.noteOffset || NO_SHIFT;
+    const pull = moving?.note && moving.id === m.id ? moving : NO_SHIFT;
+    const x = clamp(base.x + off.dx + pull.dx, box.x - t.offsetWidth - NEAR, box.x + box.w + NEAR);
+    const y = clamp(base.y + off.dy + pull.dy, box.y - t.offsetHeight - NEAR, box.y + box.h + NEAR);
+    place(t, x, y);
+    if (pull !== NO_SHIFT) moving.at = { dx: x - base.x, dy: y - base.y };
+    hits.push({ m, note: true, x: t.offsetLeft, y: t.offsetTop, w: t.offsetWidth, h: t.offsetHeight - (shut && animating ? replies.offsetHeight : 0) });
+    // Clicking the note's line folds or unfolds; clicking a reply or Reply… replies. Dragging any of it moves it.
+    if (fold) hits.push({ m, fold: true, note: true, x: t.offsetLeft + row.offsetLeft, y: t.offsetTop + row.offsetTop, w: row.offsetWidth, h: row.offsetHeight });
     if (animating) {
       // The capsule grows to show the replies, or shrinks back to one line.
       const frames = [{ height: '0px', opacity: 0 }, { height: `${replies.offsetHeight}px`, opacity: 1 }];
@@ -358,9 +374,16 @@
     add(g, 'circle', { cx: 8, cy: 8.6, r: 1.6 }, `fill:${DEFAULT_COLOR}`);
     return s;
   })();
+  // The logo opens the management page (annot web) at this page's marks, keyed by host and path as in the store.
+  // shortcut: assumes the default port 8799; read it from storage if anyone runs annot web elsewhere.
+  const home = el('a', 'home');
+  home.append(LOGO);
+  home.target = '_blank';
+  home.title = 'All marks (annot web)';
 
   function renderBar() {
-    bar.replaceChildren(LOGO);
+    home.href = `http://localhost:8799/#${encodeURIComponent((location.protocol === 'file:' ? 'file' : location.host) + location.pathname)}`;
+    bar.replaceChildren(home);
     const button = (label, onclick, cls = '') => {
       const b = el('button', cls, bar);
       b.textContent = label;
@@ -412,7 +435,7 @@
     clear.disabled = !marks.length;
     const kbd = el('span', error ? 'err' : 'kbd', bar);
     kbd.textContent = error || '⌥A';
-    if (!error) kbd.title = 'drag: box · ⇧ drag: draw · click a mark: edit or reply · ⌘z: undo · esc: exit';
+    if (!error) kbd.title = 'drag: box · ⇧ drag: draw · click a mark: edit or reply · drag a number or note: move it · ⌘z: undo · esc: exit';
   }
 
   function renderPicker() {
@@ -504,8 +527,10 @@
 
   function openEditor() {
     const b = boxNow(draft);
-    const top = draftThread ? draftThread.offsetTop + draftThread.offsetHeight + 4 : b.y + b.h + 6;
-    place(editor, b.x, top, 220);
+    const off = draft.orig?.noteOffset || NO_SHIFT;
+    // Under the thread when replying, otherwise where the note sits.
+    if (draftThread) place(editor, draftThread.offsetLeft, draftThread.offsetTop + draftThread.offsetHeight + 4, 220);
+    else place(editor, b.x + off.dx, b.y + b.h + 6 + off.dy, 220);
     editor.placeholder = draft.reply ? 'Reply…' : 'Add an optional note…';
     editor.hidden = tools.hidden = false;
     delBtn.hidden = !draft.id;
@@ -745,6 +770,38 @@
     }
   }
 
+  // Saves a changed copy of a saved mark, shown first so the capture has it; ⌘Z puts the old one back.
+  async function update(m, mark) {
+    marks = marks.map((x) => (x.id === m.id ? mark : x));
+    bar.hidden = true;
+    render();
+    const res = await change({ op: 'save', mark }, (r) => [{ url: m.url, id: m.id, before: m, after: r.mark.updated }], frames());
+    bar.hidden = false;
+    await load();
+    if (!res?.ok) {
+      error = `not moved: ${res?.error || 'no response'}`;
+      render();
+    }
+  }
+
+  // A mark dragged by its number: its box and ink move, and what's under them where it was dropped
+  // becomes its target (elements, quote) and anchor. The note and thread stay.
+  function moveMark(m) {
+    const { dx, dy } = shifts.get(m.id) || NO_SHIFT; // includes the drag
+    moving = null;
+    const box = { ...m.box, x: m.box.x + dx, y: m.box.y + dy };
+    const strokes = m.strokes?.map((s) => s.map(([x, y]) => [x + dx, y + dy])) ?? null;
+    return update(m, { ...m, box, strokes, ...targetOf({ kind: m.kind, box }), viewport: viewportNow() });
+  }
+
+  // A note dragged by itself: only where it sits beside its mark changes.
+  function moveNote(m) {
+    const at = moving?.at;
+    moving = null;
+    if (!at) return render();
+    return update(m, { ...m, noteOffset: at, viewport: viewportNow() });
+  }
+
   async function del(m) {
     await change({ op: 'delete', url: m.url, id: m.id }, () => [{ url: m.url, id: m.id, before: m, after: null }]);
     await load();
@@ -797,6 +854,25 @@
     render();
   }
 
+  // The catcher covers the window, so the wheel would only scroll the document. Apps that scroll inner panes instead
+  // (chat apps, Huddle) would freeze, so pass the wheel to the innermost pane under the pointer that can still move.
+  // Marks stay in page coordinates: one already drawn over a pane doesn't follow its content.
+  const canScroll = (n, dx, dy) => {
+    const s = getComputedStyle(n), open = (v) => /(auto|scroll|overlay)/.test(v);
+    return (dy && open(s.overflowY) && (dy < 0 ? n.scrollTop > 0 : n.scrollTop + n.clientHeight < n.scrollHeight - 1)) ||
+      (dx && open(s.overflowX) && (dx < 0 ? n.scrollLeft > 0 : n.scrollLeft + n.clientWidth < n.scrollWidth - 1));
+  };
+  catcher.addEventListener('wheel', (e) => {
+    const top = document.scrollingElement || document.documentElement;
+    for (let n = document.elementsFromPoint(e.clientX, e.clientY).find((x) => x !== host); n && n !== top && n !== document.body; n = n.parentElement) {
+      if (!canScroll(n, e.deltaX, e.deltaY)) continue;
+      const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? n.clientHeight : 1; // lines or pages to pixels
+      e.preventDefault();
+      n.scrollBy(e.deltaX * k, e.deltaY * k);
+      return;
+    }
+  }, { passive: false }); // nothing inside can scroll: the document scrolls as before
+
   catcher.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -805,26 +881,33 @@
     const p = pt(e);
     // Shift-strokes in a row build one drawing (e.g. an arrow's shaft and head); anything else commits.
     const addStroke = e.shiftKey && draft?.kind === 'stroke' && !draft.id;
+    const grip = !draft && !e.shiftKey ? hitTest(p) : null;
     if (draft && !addStroke) commit();
     else render();
-    drag = { start: p, shift: e.shiftKey, moved: false, pts: [[p.x, p.y]] };
+    drag = { start: p, shift: e.shiftKey, moved: false, pts: [[p.x, p.y]], grip: grip?.grip ? grip.m : null, note: grip?.note ? grip.m : null };
   });
 
   catcher.addEventListener('pointermove', (e) => {
     if (!drag) {
-      catcher.style.cursor = hitTest(pt(e))?.fold ? 'pointer' : '';
+      const h = hitTest(pt(e));
+      catcher.style.cursor = h?.fold ? 'pointer' : h?.grip ? 'grab' : '';
       return;
     }
     const p = pt(e);
     if (!drag.moved) {
       if (Math.hypot(p.x - drag.start.x, p.y - drag.start.y) < 4) return;
       drag.moved = true;
-      if (drag.shift) {
+      if (drag.grip || drag.note) catcher.style.cursor = 'grabbing';
+      else if (drag.shift) {
         if (!draft) startDraft({ kind: 'stroke', strokes: [], color });
         draft.strokes.push(drag.pts);
       } else {
         startDraft({ kind: 'box', color });
       }
+    }
+    if (drag.grip || drag.note) {
+      moving = { id: (drag.grip || drag.note).id, dx: p.x - drag.start.x, dy: p.y - drag.start.y, note: !!drag.note };
+      return render();
     }
     if (drag.shift) {
       const last = drag.pts.at(-1);
@@ -840,6 +923,8 @@
     const d = drag;
     drag = null;
     if (!d) return;
+    if (d.grip && d.moved) return moveMark(d.grip);
+    if (d.note && d.moved) return moveNote(d.note);
     if (!d.moved) {
       const h = hitTest(d.start);
       if (h?.fold) {
@@ -891,7 +976,7 @@
     on = !on;
     pickerOpen = confirming = false;
     host.style.display = on ? '' : 'none';
-    send({ op: 'mode', on, open: openNow() });
+    send({ op: 'mode', on, count: marks.length });
     if (on) {
       addEventListener('keydown', onKey, true);
       pathname = location.pathname;
@@ -908,7 +993,7 @@
   addEventListener('focus', refresh);
   document.addEventListener('visibilitychange', refresh);
   // Back/forward can restore this page with the overlay on but the toolbar icon reset.
-  const reshow = (e) => e.persisted && on && send({ op: 'mode', on, open: openNow() });
+  const reshow = (e) => e.persisted && on && send({ op: 'mode', on, count: marks.length });
   addEventListener('pageshow', reshow);
 
   // Every half second: remove this overlay once the extension reloads (the new one runs in a fresh

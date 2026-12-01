@@ -1,5 +1,5 @@
-// Toggles the overlay, relays its requests to the native host, takes the viewport capture on
-// save, and keeps the toolbar icon showing annotate mode and the page's open-mark count.
+// Toggles the overlay, relays its requests to the native host, takes the viewport capture and a
+// close-up of the mark on save, and keeps the toolbar icon showing annotate mode and the page's mark count.
 const HOST = 'com.asaeed.annot';
 let knownHosts = null; // hosts that have marks, so ordinary browsing doesn't spawn the native host
 const pendingMarks = new Map();
@@ -24,22 +24,21 @@ function hostOf(url) {
 const markable = (url) => /^(https?|file):/.test(url || '');
 
 // The toolbar icon: a gray nib in an outlined square, or a solid brand-color tile while annotate mode
-// is on in that tab, with the page's open-mark count on its corner. The count is drawn into the icon
+// is on in that tab, with the page's mark count (open and resolved) on its corner. The count is drawn into the icon
 // because Chrome's own badge can't be made smaller. Chrome resets per-tab icons when the tab loads a
 // new document (the overlay is gone) but not on pushState or #hash.
 const BRAND = '#ff6a3d';
 const INK = '#1d1d1f';
 const bitmaps = {};
-const openCount = (marks) => marks.filter((m) => m.status === 'open').length;
 
-async function iconImages(on, open) {
+async function iconImages(on, count) {
   const images = {};
   for (const size of [16, 32]) {
     const file = `icons/${on ? 'on' : 'off'}-${size}.png`;
     bitmaps[file] ??= await createImageBitmap(await (await fetch(file)).blob());
     const g = new OffscreenCanvas(size, size).getContext('2d');
     g.drawImage(bitmaps[file], 0, 0);
-    if (open) drawCount(g, size / 16, open > 99 ? '99+' : String(open), on);
+    if (count) drawCount(g, size / 16, count > 99 ? '99+' : String(count), on);
     images[size] = g.getImageData(0, 0, size, size);
   }
   return images;
@@ -68,8 +67,8 @@ function drawCount(g, s, text, on) {
   g.fillText(text, x + w / 2, y + h / 2 + 0.5 * s);
 }
 
-async function paint(tabId, on, open) {
-  chrome.action.setIcon({ tabId, imageData: await iconImages(on, open) }).catch(() => {});
+async function paint(tabId, on, count) {
+  chrome.action.setIcon({ tabId, imageData: await iconImages(on, count) }).catch(() => {});
 }
 
 // Whether annotate mode is on in a tab. The overlay knows; state kept here wouldn't survive the
@@ -126,7 +125,7 @@ chrome.storage.local.get('toggleAfterReload').then(({ toggleAfterReload: tabId }
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const tab = sender.tab;
-  if (msg.op === 'mode') return void paint(tab.id, msg.on, msg.open);
+  if (msg.op === 'mode') return void paint(tab.id, msg.on, msg.count);
   const response = msg.op === 'draft' || msg.op === 'save'
     ? inTabOrder(tab.id, () => relay(msg, tab))
     : relay(msg, tab);
@@ -141,7 +140,10 @@ async function relay(msg, tab) {
       if (before?.id === tab.id) {
         const png = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
         const [after] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
-        if (after?.id === tab.id) msg.capture = png.split(',')[1];
+        if (after?.id === tab.id) {
+          msg.capture = png.split(',')[1];
+          msg.zoom = await zoomOf(png, msg.mark);
+        }
       }
     } catch {
       // Capture can be rate-limited; the target is still available.
@@ -154,8 +156,27 @@ async function relay(msg, tab) {
   }
   const res = await native(msg);
   // The overlay only lists marks while annotate mode is on.
-  if (msg.op === 'list' && res.ok) paint(tab.id, true, openCount(res.marks));
+  if (msg.op === 'list' && res.ok) paint(tab.id, true, res.marks.length);
   return res;
+}
+
+// The mark up close: its box plus 100px around it, cut from the viewport capture at full resolution,
+// since the agent sees the whole capture scaled down. None when that would be most of the viewport anyway.
+async function zoomOf(png, { box, viewport: v }) {
+  const pad = 100;
+  const x = Math.max(0, box.x - v.scrollX - pad);
+  const y = Math.max(0, box.y - v.scrollY - pad);
+  const w = Math.min(v.w, box.x - v.scrollX + box.w + pad) - x;
+  const h = Math.min(v.h, box.y - v.scrollY + box.h + pad) - y;
+  if (w <= 0 || h <= 0 || w * h > (v.w * v.h) / 2) return undefined;
+  const img = await createImageBitmap(await (await fetch(png)).blob());
+  const s = img.width / v.w; // capture pixels per CSS pixel
+  const canvas = new OffscreenCanvas(Math.round(w * s), Math.round(h * s));
+  canvas.getContext('2d').drawImage(img, x * s, y * s, w * s, h * s, 0, 0, canvas.width, canvas.height);
+  const bytes = new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
 }
 
 chrome.tabs.onRemoved.addListener((tabId) => {
@@ -180,7 +201,7 @@ async function updateIcon(tabId, url) {
     knownHosts ??= new Set((await native({ op: 'hosts' })).hosts || []);
     if (!knownHosts.has(hostOf(url))) return;
     const res = await native({ op: 'list', url });
-    if (res.ok) paint(tabId, await overlayOn(tabId), openCount(res.marks));
+    if (res.ok) paint(tabId, await overlayOn(tabId), res.marks.length);
   } catch {
     // native host not installed yet; the overlay reports it when opened
   }

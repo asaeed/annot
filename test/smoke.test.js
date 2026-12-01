@@ -128,6 +128,7 @@ test('a box and each drawing save what is under them and a capture', async (t) =
   assert.equal(draft.text, '');
   assert.match(draft.quote, /recency of last/);
   assert.ok(fs.statSync(draft.capture).size > 1000);
+  assert.ok(fs.readFileSync(draft.zoom).readUInt32BE(16) < 1000, 'close-up is a crop of the 1000px viewport');
   assert.equal(marks().length, 3, 'draft stays out of saved marks');
   await page.keyboard.press('Enter');
   await waitFor(4);
@@ -154,6 +155,7 @@ test('a box and each drawing save what is under them and a capture', async (t) =
   assert.equal(box.elements[0].text, 'Expert search plan');
   assert.deepEqual(Object.keys(box.viewport), ['w', 'h', 'dpr', 'scrollX', 'scrollY']);
   assert.ok(fs.statSync(path.join(dir, box.capture)).size > 1000, 'viewport capture saved');
+  assert.equal(fs.readFileSync(path.join(dir, box.zoom)).readUInt32BE(16), Math.round(h1.x - 5 + 205 + 100), 'close-up: the box and 100px around it, cut at the left edge');
 
   assert.equal(stroke.kind, 'stroke');
   assert.equal(stroke.n, 2);
@@ -181,6 +183,18 @@ test('a box and each drawing save what is under them and a capture', async (t) =
   await page.keyboard.press('Escape');
   await waitForDraft(false);
   assert.equal(marks().length, 5, 'cancelling a draft does not save a mark');
+
+  // Drag the first mark's note (it sits 6px under the box) far down and right: it stops 64px past the box.
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  const noteTop = h1.y + h1.height + 11;
+  await page.mouse.move(h1.x + 10, noteTop + 10);
+  await page.mouse.down();
+  await page.mouse.move(h1.x + 610, noteTop + 310, { steps: 6 });
+  await page.mouse.up();
+  const first = () => JSON.parse(fs.readFileSync(path.join(dir, `${box.id}.json`), 'utf8'));
+  for (let i = 0; i < 50 && !first().noteOffset; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(first().noteOffset, { dx: box.box.w + 64, dy: 64 - 6 });
+  assert.equal(first().text, 'make this bold');
 });
 
 function extensionId() {

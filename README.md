@@ -10,9 +10,9 @@ Say you're reviewing a plan your agent wrote as HTML, or the app it's building. 
 - your note;
 - the DOM elements you marked, with their selectors and text;
 - the exact words under your mark;
-- a screenshot with your mark drawn on it, so it can see whether you circled, underlined or pointed.
+- a screenshot of the window with your mark drawn on it, plus a close-up of the mark, so it can see whether you circled, underlined or pointed.
 
-It makes the change and answers with `annot resolve`. The answer shows up in a thread under your mark.
+It makes the change and answers with `annot resolve`, or asks you something with `annot reply`, which leaves the mark open. Either shows up in a thread under your mark, where you can answer.
 
 - **Nothing to learn:** ⌥A, drag, type, Enter. Shift-drag to circle, underline or draw an arrow.
 - **Any page:** local HTML files, localhost, and hosted apps you're signed into.
@@ -26,6 +26,7 @@ Requires Chrome, Brave or Edge, and Node 20+, on macOS or Linux.
 git clone https://github.com/asaeed/annot && cd annot
 ./install.sh host     # lets the extension save marks; puts the `annot` CLI in ~/.local/bin
 ./install.sh claude   # agent skill for Claude Code; `./install.sh codex` for Codex
+./install.sh web      # optional, macOS: the management page at http://localhost:8799, kept running by launchd
 ```
 
 Then, in your browser:
@@ -46,6 +47,8 @@ Then, in your browser:
 | Esc | close the picker or confirmation, cancel the current mark, or leave annotate mode |
 | ⌘Z | remove the last stroke of a drawing you're still making, or undo your last save, delete or Clear on this page (refused if an agent has replied since). In a note with text, it undoes typing |
 | click a mark | edit its note. Once the agent has replied, type a follow-up instead (or click **Reply…** under the replies); the original note stays as written. **delete** removes the mark |
+| drag a mark's number | move the mark; what's under it where you drop it becomes what it points at (⌘Z puts it back) |
+| drag a note | move it beside its mark, up to 64px away; it still moves with the mark (⌘Z puts it back) |
 | click a note that has replies | fold its thread to one line, showing the reply count and a check once resolved, or open it again |
 | ‹ › in the bar | scroll to the previous / next mark, in page order |
 | color dot in the bar | pick a color, or one you've used before |
@@ -55,9 +58,13 @@ annot doesn't try to work out what you drew. A drawing is saved as its strokes, 
 
 ![A sample checkout plan with a box around a table column holding a conversation with the agent, an underlined step, a green circle around "easier to scan", and an arrow at the Proceed to payment button](docs/drawings.png)
 
-The bar in the bottom-right corner filters **Open** and **All**. The toolbar icon turns into an orange tile with a white nib while annotate mode is on, and the number on its corner is how many marks are open on the page. Outside annotate mode, marks are hidden. Coming back to the tab (say, from your terminal) picks up the agent's replies; no need to reopen anything.
+The bar in the bottom-right corner filters **All** (the default) and **Open**, and its logo opens the [management page](#manage-marks) at this page's marks. The toolbar icon turns into an orange tile with a white nib while annotate mode is on, and the number on its corner is how many marks the page has, open or resolved. Outside annotate mode, marks are hidden. Coming back to the tab (say, from your terminal) picks up the agent's replies; no need to reopen anything.
 
 If the page layout changes after you mark it, for example because the agent edited the page, each mark moves with the element it was drawn on.
+
+## Manage marks
+
+`annot web` serves a page listing every page that has marks. For each mark it shows the note, the thread, the screenshot and close-up, and the elements it points at, including the one it follows when the page shifts. You can delete marks one at a time or clear a page. The logo at the left end of the bar opens it at the page you're on. `./install.sh web` keeps it running at http://localhost:8799 with a launchd agent. It listens on 127.0.0.1 only.
 
 ## With your agent
 
@@ -66,6 +73,7 @@ Tell your agent to "check my annotations". The skill has it run:
 ```sh
 annot pull [url-prefix] [--all]   # open marks as JSON; "new": true means added or changed since the last pull
 annot resolve <id> [reply...]     # resolve a mark with a one-line reply
+annot reply <id> <text...>        # reply but leave it open, e.g. to ask a question
 ```
 
 Here's the underline from the checkout sample above as `annot pull` returns it, trimmed:
@@ -84,6 +92,7 @@ Here's the underline from the checkout sample above as `annot pull` returns it, 
   "status": "open",
   "thread": [],
   "capture": "~/.annotations/localhost:5173/mww2fkeightj.png",
+  "zoom": "~/.annotations/localhost:5173/mww2fkeightj-zoom.png",
   "new": true
 }
 ```
@@ -92,7 +101,7 @@ Here's the underline from the checkout sample above as `annot pull` returns it, 
 
 While you're working on a mark, `annot pull` also returns it as a draft (`status: "draft"`) once you finish a stroke, so the agent can see what you're pointing at before you press Enter.
 
-Codex in `workspace-write` mode can read marks but not write them. Add `~/.annotations` to `writable_roots` under `[sandbox_workspace_write]` in its `config.toml` so `annot resolve` works without approval prompts.
+Codex in `workspace-write` mode can read marks but not write them. Add `~/.annotations` to `writable_roots` under `[sandbox_workspace_write]` in its `config.toml` so `annot resolve` and `annot reply` work without approval prompts.
 
 ## How it works
 
@@ -101,9 +110,9 @@ page ── overlay.js (content script; marks drawn in a shadow DOM)
           │
         background.js (toggle, screenshot, toolbar icon)
           │ native messaging
-        bin/annot.js ── ~/.annotations/<host>/<id>.json + <id>.png
+        bin/annot.js ── ~/.annotations/<host>/<id>.json + .png + -zoom.png
                                   │
-        annot pull / annot resolve (the same script, run as a CLI)
+        annot pull / resolve / reply (the same script, run as a CLI)
 ```
 
 Each mark is one JSON file, so the extension and the CLI never write the same file at once. The browser starts the host only for the moment it needs it, so nothing keeps running in the background.
@@ -111,7 +120,7 @@ Each mark is one JSON file, so the extension and the CLI never write the same fi
 ## Limits
 
 - Chromium browsers only: Chrome, Brave and Edge. Firefox runs extensions differently (no background service worker, its own native messaging setup, and signing to install), so it isn't supported yet.
-- Marks follow their element when it moves, but not when it's resized, removed or no longer recognisable. Then they stay where you drew them, and so do marks inside scrolling panels, iframes and canvas apps. The element data still tells the agent what you meant.
+- Marks follow their element when it moves, but not when it's resized, removed or no longer recognisable. Then they stay where you drew them, and so do marks inside scrolling panels, iframes and canvas apps. While you annotate, the wheel still scrolls the panel under the pointer, so apps that scroll inner panes rather than the page (chat apps, for example) stay usable. The element data still tells the agent what you meant.
 - Marks are stored per host and path, so routes that differ only by `#hash` share marks.
 
 ## Develop
