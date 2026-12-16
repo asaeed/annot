@@ -854,23 +854,11 @@
     render();
   }
 
-  // The catcher covers the window, so the wheel would only scroll the document. Apps that scroll inner panes instead
-  // (chat apps, Huddle) would freeze, so pass the wheel to the innermost pane under the pointer that can still move.
+  // The wheel goes to the pane or iframe under the pointer (wheel.js, injected into every frame).
   // Marks stay in page coordinates: one already drawn over a pane doesn't follow its content.
-  const canScroll = (n, dx, dy) => {
-    const s = getComputedStyle(n), open = (v) => /(auto|scroll|overlay)/.test(v);
-    return (dy && open(s.overflowY) && (dy < 0 ? n.scrollTop > 0 : n.scrollTop + n.clientHeight < n.scrollHeight - 1)) ||
-      (dx && open(s.overflowX) && (dx < 0 ? n.scrollLeft > 0 : n.scrollLeft + n.clientWidth < n.scrollWidth - 1));
-  };
   catcher.addEventListener('wheel', (e) => {
-    const top = document.scrollingElement || document.documentElement;
-    for (let n = document.elementsFromPoint(e.clientX, e.clientY).find((x) => x !== host); n && n !== top && n !== document.body; n = n.parentElement) {
-      if (!canScroll(n, e.deltaX, e.deltaY)) continue;
-      const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? n.clientHeight : 1; // lines or pages to pixels
-      e.preventDefault();
-      n.scrollBy(e.deltaX * k, e.deltaY * k);
-      return;
-    }
+    const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1; // lines or pages to pixels
+    if (window.__annotScroll?.(e.clientX, e.clientY, e.deltaX * k, e.deltaY * k, host)) e.preventDefault();
   }, { passive: false }); // nothing inside can scroll: the document scrolls as before
 
   catcher.addEventListener('pointerdown', (e) => {

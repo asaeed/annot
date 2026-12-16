@@ -120,7 +120,7 @@ Each mark is one JSON file, so the extension and the CLI never write the same fi
 ## Limits
 
 - Chromium browsers only: Chrome, Brave and Edge. Firefox runs extensions differently (no background service worker, its own native messaging setup, and signing to install), so it isn't supported yet.
-- Marks follow their element when it moves, but not when it's resized, removed or no longer recognisable. Then they stay where you drew them, and so do marks inside scrolling panels, iframes and canvas apps. While you annotate, the wheel still scrolls the panel under the pointer, so apps that scroll inner panes rather than the page (chat apps, for example) stay usable. The element data still tells the agent what you meant.
+- Marks follow their element when it moves, but not when it's resized, removed or no longer recognisable. Then they stay where you drew them, and so do marks inside scrolling panels, iframes and canvas apps. While you annotate, the wheel still scrolls the panel or iframe under the pointer, so apps that scroll inner panes rather than the page (chat apps, for example) and pages shown in an iframe (Claude artifacts, for example) stay usable. The element data still tells the agent what you meant.
 - Marks are stored per host and path, so routes that differ only by `#hash` share marks.
 
 ## Develop

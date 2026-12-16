@@ -82,8 +82,11 @@ async function overlayOn(tabId) {
   }
 }
 
-const inject = (tabId) =>
+const inject = (tabId) => {
+  // shortcut: frames added after this (or about:blank ones) get no wheel relay; inject on frame load if that bites.
+  chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['wheel.js'] }).catch(() => {});
   chrome.scripting.executeScript({ target: { tabId }, files: ['overlay.js'] }).catch(() => {});
+};
 
 // ⌥A or the toolbar icon.
 async function toggle(tab) {
@@ -98,7 +101,7 @@ chrome.action.onClicked.addListener(toggle);
 
 // shortcut: dev-only self-reload, remove before wrapping up development. When manifest.json or
 // background.js change on disk, ⌥A reloads the extension and then toggles, so edits apply without
-// a click on chrome://extensions. overlay.js needs no reload: each injection reads it fresh.
+// a click on chrome://extensions. overlay.js and wheel.js need no reload: each injection reads them fresh.
 const OWN = ['manifest.json', 'background.js'];
 const readOwn = async () => (await Promise.all(OWN.map((f) => fetch(f, { cache: 'no-store' }).then((r) => r.text())))).join('\0');
 // storage.session outlives the worker going idle but is cleared by a reload, so it holds the files as loaded.
