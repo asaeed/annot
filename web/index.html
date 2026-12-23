@@ -47,6 +47,7 @@
   .ph h1 { margin: 0; font-size: 20px; line-height: 1.25; }
   .ph .u { color: var(--muted); font-size: 13px; word-break: break-all; }
   .btn { border: 1px solid var(--line); background: var(--panel); padding: 6px 12px; border-radius: 8px; font-size: 13px; white-space: nowrap; }
+  a.btn { text-decoration: none; }
   .btn:hover { background: var(--hover); }
   .btn.danger { color: var(--danger); }
   .btn.armed { background: var(--danger); border-color: var(--danger); color: #fff; }
@@ -148,6 +149,11 @@
     return b;
   };
 
+  // Chrome ignores file:// links on an http page, so the server opens local files.
+  const openAttrs = (url) => url.startsWith('file:')
+    ? { href: url, onclick: (e) => { e.preventDefault(); api('/api/open', { url }).catch((err) => alert(`annot: couldn't open this file (${err.message}). It may have been moved or deleted.`)); } }
+    : { href: url, target: '_blank', rel: 'noopener' };
+
   function pages() {
     const by = new Map();
     for (const m of data.marks) {
@@ -192,8 +198,9 @@
     if (!page) return detail.append(h('div', { class: 'empty-state' }, 'Press ⌥A on any page to start marking it up.'));
     const shown = page.marks.filter((m) => filter === 'all' || m.status === 'open');
     detail.append(h('div', { class: 'ph' },
-      h('div', { class: 'grow' }, h('h1', {}, page.title || 'Untitled page'), h('a', { class: 'u', href: page.url, target: '_blank', rel: 'noopener' }, page.url),
+      h('div', { class: 'grow' }, h('h1', {}, page.title || 'Untitled page'), h('a', { class: 'u', ...openAttrs(page.url) }, page.url),
         h('div', { class: 'hint' }, `${page.open} open, ${page.marks.length - page.open} resolved`)),
+      h('a', { class: 'btn', ...openAttrs(page.url) }, 'Open page'),
       confirmBtn(`Clear page (${page.marks.length})`, 'danger', () => api('/api/clear', { url: page.url }))));
     for (const m of shown) detail.append(markCard(m));
   }

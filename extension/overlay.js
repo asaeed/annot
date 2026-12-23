@@ -234,11 +234,12 @@
     );
 
   function render() {
-    shifts = new Map(marks.map((m) => [m.id, shiftOf(m)])); // before the DOM changes, to avoid a layout per mark
+    shifts = new Map(marks.map((m) => [m.id, shiftNow(m)])); // before the DOM changes, to avoid a layout per mark
     if (moving && !moving.note) {
       const { dx, dy } = shifts.get(moving.id) || NO_SHIFT;
       shifts.set(moving.id, { dx: dx + moving.dx, dy: dy + moving.dy });
     }
+    hidden = new Set(visible().filter(covered).map((m) => m.id));
     layer.replaceChildren();
     layer.classList.toggle('dark', darkPage());
     hits = [];
@@ -247,7 +248,7 @@
     host.style.setProperty('--cur-on', onColor(color));
     const svg = document.createElementNS(SVG, 'svg');
     layer.append(svg);
-    for (const m of visible()) drawMark(svg, m, m.status === 'resolved' ? 'resolved' : '');
+    for (const m of visible()) if (!outOfFrame(m) && !hidden.has(m.id)) drawMark(svg, m, m.status === 'resolved' ? 'resolved' : '');
     if (draft?.reply) draftThread = drawMark(svg, { ...draft.orig, color: draft.color }, draft.orig.status === 'resolved' ? 'resolved' : '');
     else if (draft) drawMark(svg, { ...draft, n: draft.orig?.n }, 'draft');
     if (draft) editor.style.borderColor = draft.color;
@@ -597,7 +598,7 @@
   // match another element, so unless one is an id or test id, its tag and text must match too.
   // shortcut: follows moves, not resizes; scale the mark too if resized targets look off.
   const NO_SHIFT = { dx: 0, dy: 0 };
-  function shiftOf(m) {
+  function targetOfMark(m) {
     for (const t of m.elements || []) {
       let e;
       try {
@@ -608,10 +609,90 @@
       if (!e || e.localName !== t.tag || (!/^(#|\[data-testid)/.test(t.selector) && textOf(e) !== t.text)) continue;
       const r = e.getBoundingClientRect();
       if (!r.width && !r.height) continue;
-      return { dx: Math.round(r.left + scrollX) - t.rect.x, dy: Math.round(r.top + scrollY) - t.rect.y };
+      return { e, dx: Math.round(r.left + scrollX) - t.rect.x, dy: Math.round(r.top + scrollY) - t.rect.y };
     }
-    return NO_SHIFT;
+    return null;
   }
+  const shiftOf = (m) => {
+    const t = targetOfMark(m);
+    return t ? { dx: t.dx, dy: t.dy } : NO_SHIFT;
+  };
+  // A mark drawn over an iframe also moves with the content scrolled inside it, which the top page can't see:
+  // m.frame is how far that content had scrolled when the mark was drawn, frameNow how far it has now (wheel.js
+  // reports both). Asked at the mark's centre where it was drawn, which stays over the same pane as it scrolls.
+  const frameNow = new Map(); // mark id -> [x, y]
+  const frameOffset = (x, y) =>
+    new Promise((resolve) => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = (e) => resolve(e.data);
+      setTimeout(() => resolve(null), 300); // an iframe wheel.js didn't reach: no answer
+      if (!window.__annotOffset?.(x, y, port2, 0, 0, host)) resolve(null);
+    });
+  const anchorOf = (m, s = shiftOf(m)) => [m.box.x + m.box.w / 2 + s.dx - scrollX, m.box.y + m.box.h / 2 + s.dy - scrollY];
+  function shiftNow(m) {
+    const s = shiftOf(m), f = m.frame && frameNow.get(m.id);
+    return f ? { dx: s.dx + m.frame[0] - f[0], dy: s.dy + m.frame[1] - f[1] } : s;
+  }
+  function refreshFrames() {
+    for (const m of marks) {
+      if (!m.frame) continue;
+      frameOffset(...anchorOf(m)).then((f) => {
+        const was = frameNow.get(m.id);
+        if (!f || (was && was[0] === f[0] && was[1] === f[1])) return;
+        frameNow.set(m.id, f);
+        if (on && !drag) render();
+      });
+    }
+  }
+  // Scrolled out of its iframe: hidden, rather than drawn over the page around it.
+  // shortcut: hides only once wholly outside the iframe, not clipped to it or to a pane inside it.
+  function outOfFrame(m) {
+    if (!m.frame) return false;
+    const [x, y] = anchorOf(m);
+    const f = document.elementsFromPoint(x, y).find((e) => e !== host);
+    if (f?.tagName !== 'IFRAME') return false;
+    const r = f.getBoundingClientRect(), b = boxNow(m), bx = b.x - scrollX, by = b.y - scrollY;
+    return bx > r.right || bx + b.w < r.left || by > r.bottom || by + b.h < r.top;
+  }
+  // Under something pinned to the screen (a sticky header, a cookie bar, a dialog) that isn't what was marked:
+  // hidden until it's clear again. When in doubt (the marked element is gone, the cover is see-through), it shows.
+  // shortcut: goes by the mark's centre, so a mark hides whole; clip it at the cover's edge if that looks abrupt.
+  const pinned = (e) => /^(fixed|sticky)$/.test(getComputedStyle(e).position);
+  const paints = (e) => {
+    const s = getComputedStyle(e);
+    return s.backgroundImage !== 'none' || !/^(transparent|rgba\(.*, 0\))$/.test(s.backgroundColor) || /^(img|video|canvas|iframe)$/.test(e.localName);
+  };
+  function covered(m) {
+    if (!m.box || m.id === moving?.id) return false;
+    const b = boxNow(m);
+    // Clamped to the window: past the top edge, a mark's note can still hang down over the header.
+    const x = Math.max(0, Math.min(innerWidth - 1, b.x + b.w / 2 - scrollX));
+    const y = Math.max(0, Math.min(innerHeight - 1, b.y + b.h / 2 - scrollY));
+    let painted = false;
+    for (let e = document.elementsFromPoint(x, y).find((n) => n !== host); e; e = e.parentElement) {
+      painted ||= paints(e);
+      if (!pinned(e)) continue;
+      const target = targetOfMark(m)?.e;
+      return painted && !!target && !e.contains(target) && !target.contains(e);
+    }
+    return false;
+  }
+  let hidden = new Set(); // ids of covered marks at the last render
+  const coverChanged = () => visible().some((m) => covered(m) !== hidden.has(m.id));
+  let checking = false;
+  const onScroll = () => {
+    if (!on || checking) return;
+    checking = true;
+    requestAnimationFrame(() => {
+      checking = false;
+      if (on && !drag && coverChanged()) render();
+    });
+  };
+  addEventListener('scroll', onScroll, { capture: true, passive: true });
+
+  const onFrameScroll = (e) => e.data?.annotScrolled && on && refreshFrames();
+  addEventListener('message', onFrameScroll);
+
   const boxNow = (m) => {
     const { dx, dy } = shifts.get(m.id) || NO_SHIFT;
     return { ...m.box, x: m.box.x + dx, y: m.box.y + dy };
@@ -689,6 +770,7 @@
       error = /not found/i.test(res?.error || '') ? 'native host missing: run ./install.sh host' : `error: ${res?.error || 'no response'}`;
     }
     render();
+    refreshFrames();
   }
 
   const viewportNow = () => ({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio, scrollX: Math.round(scrollX), scrollY: Math.round(scrollY) });
@@ -705,6 +787,7 @@
           box: d.box,
           strokes: d.kind === 'stroke' ? d.strokes : null,
           ...targetOf(d),
+          ...(d.frame && { frame: d.frame }),
         };
     mark.viewport = viewportNow();
     return mark;
@@ -751,6 +834,7 @@
     clearTimeout(draftTimer);
     draftNeedsCapture = false;
     publishedDraft = false;
+    await d.framing; // asked for when it was drawn; a quick Enter can beat the answer
     const mark = d.reply ? { ...d.orig, color: d.color, viewport: viewportNow(), ...(text && { followUp: text }) } : markFrom(d, text);
     recent = [mark.color, ...recent.filter((c) => c !== mark.color)].slice(0, 6);
     remember();
@@ -786,12 +870,15 @@
 
   // A mark dragged by its number: its box and ink move, and what's under them where it was dropped
   // becomes its target (elements, quote) and anchor. The note and thread stay.
-  function moveMark(m) {
+  async function moveMark(m) {
     const { dx, dy } = shifts.get(m.id) || NO_SHIFT; // includes the drag
     moving = null;
     const box = { ...m.box, x: m.box.x + dx, y: m.box.y + dy };
     const strokes = m.strokes?.map((s) => s.map(([x, y]) => [x + dx, y + dy])) ?? null;
-    return update(m, { ...m, box, strokes, ...targetOf({ kind: m.kind, box }), viewport: viewportNow() });
+    const { frame, ...rest } = m; // re-anchored where it was dropped
+    const now = await frameOffset(...anchorOf({ box }, NO_SHIFT));
+    if (now) frameNow.set(m.id, now);
+    return update(m, { ...rest, box, strokes, ...targetOf({ kind: m.kind, box }), ...(now && { frame: now }), viewport: viewportNow() });
   }
 
   // A note dragged by itself: only where it sits beside its mark changes.
@@ -855,7 +942,7 @@
   }
 
   // The wheel goes to the pane or iframe under the pointer (wheel.js, injected into every frame).
-  // Marks stay in page coordinates: one already drawn over a pane doesn't follow its content.
+  // Marks stay in page coordinates; ones over an iframe follow its content (frameNow).
   catcher.addEventListener('wheel', (e) => {
     const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1; // lines or pages to pixels
     if (window.__annotScroll?.(e.clientX, e.clientY, e.deltaX * k, e.deltaY * k, host)) e.preventDefault();
@@ -933,6 +1020,8 @@
     }
     if (d.shift) draft.box = bounds(draft.strokes.flat());
     else if (draft.box.w < 8 || draft.box.h < 8) return cancel();
+    const nd = draft;
+    nd.framing = frameOffset(...anchorOf(nd, NO_SHIFT)).then((f) => f && (nd.frame = f));
     render();
     openEditor();
     scheduleDraft(true);
@@ -985,11 +1074,11 @@
   addEventListener('pageshow', reshow);
 
   // Every half second: remove this overlay once the extension reloads (the new one runs in a fresh
-  // isolated world and can't reach this one), redraw marks whose element moved, and follow
+  // isolated world and can't reach this one), redraw marks whose element moved or got covered, and follow
   // single-page apps that change path without reloading.
   const moved = () => marks.some((m) => {
     const was = shifts.get(m.id) || NO_SHIFT;
-    const now = shiftOf(m);
+    const now = shiftNow(m);
     return now.dx !== was.dx || now.dy !== was.dy;
   });
   const timer = setInterval(() => {
@@ -999,9 +1088,11 @@
       removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
       removeEventListener('pageshow', reshow);
+      removeEventListener('message', onFrameScroll);
+      removeEventListener('scroll', onScroll, true);
       return host.remove();
     }
-    if (on && !drag && moved()) render();
+    if (on && !drag && (moved() || coverChanged())) render();
     if (!on || location.pathname === pathname) return;
     pathname = location.pathname;
     undos.length = 0;
